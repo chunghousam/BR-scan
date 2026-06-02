@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <!-- AUTO-DOC: 本文件描述目前實作流程；修改 extract_pdf.py、run.bat、run.ps1 的解析管線時請同步更新此檔與 README.md -->
+  <title>掃描商業登記解析 — 流程說明</title>
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+  <style>
+    :root {
+      --bg: #f6f7f9;
+      --card: #fff;
+      --text: #1a1d21;
+      --muted: #5c6570;
+      --accent: #0d6efd;
+      --border: #e2e6ea;
+      --code-bg: #eef1f4;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: "Segoe UI", "Microsoft JhengHei", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.65;
+    }
+    .wrap { max-width: 920px; margin: 0 auto; padding: 2rem 1.25rem 4rem; }
+    header {
+      background: linear-gradient(135deg, #0d47a1 0%, #1565c0 100%);
+      color: #fff;
+      padding: 2rem 1.25rem;
+      margin-bottom: 2rem;
+    }
+    header .wrap { padding: 0; }
+    header h1 { margin: 0 0 0.5rem; font-size: 1.75rem; font-weight: 600; }
+    header .meta { opacity: 0.9; font-size: 0.95rem; }
+    section {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 1.25rem 1.5rem;
+      margin-bottom: 1.25rem;
+    }
+    h2 { margin: 0 0 1rem; font-size: 1.25rem; color: #0d47a1; border-bottom: 2px solid var(--border); padding-bottom: 0.5rem; }
+    h3 { margin: 1.25rem 0 0.75rem; font-size: 1.05rem; }
+    p { margin: 0.5rem 0; }
+    ul { margin: 0.5rem 0; padding-left: 1.35rem; }
+    li { margin: 0.35rem 0; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.92rem; margin: 0.75rem 0; }
+    th, td { border: 1px solid var(--border); padding: 0.5rem 0.65rem; text-align: left; vertical-align: top; }
+    th { background: var(--code-bg); font-weight: 600; }
+    code, .path {
+      font-family: Consolas, "Cascadia Mono", monospace;
+      font-size: 0.88em;
+      background: var(--code-bg);
+      padding: 0.15em 0.4em;
+      border-radius: 4px;
+    }
+    pre {
+      background: #1e293b;
+      color: #e2e8f0;
+      padding: 1rem;
+      border-radius: 8px;
+      overflow-x: auto;
+      font-size: 0.85rem;
+      line-height: 1.5;
+    }
+    .mermaid { margin: 1rem 0; text-align: center; }
+    .tag {
+      display: inline-block;
+      background: #e3f2fd;
+      color: #1565c0;
+      padding: 0.2em 0.55em;
+      border-radius: 4px;
+      font-size: 0.85em;
+      font-family: monospace;
+      margin-right: 0.25rem;
+    }
+    .note { color: var(--muted); font-size: 0.92rem; }
+    footer.note { background: transparent; border: none; padding: 0; font-size: 0.9rem; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="wrap">
+      <h1>掃描商業登記解析 — 流程說明</h1>
+      <p class="meta"><strong>最後與程式對齊：</strong> 2026-06-02 · Excel 四欄（含配偶名字）</p>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <section id="purpose">
+      <h2>專案用途</h2>
+      <p>從澳門<strong>商業登記書面報告</strong>（掃描 PDF 或圖片）自動萃取股東資料，匯出 Excel。主表四欄：</p>
+      <table>
+        <thead>
+          <tr><th>Excel 欄名</th><th>對應文件欄位</th><th>說明</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>股東名字</td>
+            <td><code>股東 Sócio：</code> 後</td>
+            <td>格式：<code>中文名 + 空格 + 外文名</code>（例：吳XX NG XX XX）</td>
+          </tr>
+          <tr>
+            <td>配偶狀況</td>
+            <td><code>婚姻狀況 Estado civil：</code> 後</td>
+            <td><strong>婚姻狀況</strong>（例：已婚 casado）</td>
+          </tr>
+          <tr>
+            <td>配偶名字</td>
+            <td><code>配偶 Cônjuge：</code> 後</td>
+            <td><strong>僅已婚</strong>且文件有寫配偶時才填；未婚或無配偶欄則留空</td>
+          </tr>
+          <tr>
+            <td>簽名方式</td>
+            <td><code>簽名方式 Forma de obrigar：</code> 後</td>
+            <td>整句中文說明（例：壹名行政管理機關成員以公司名義作出）</td>
+          </tr>
+        </tbody>
+      </table>
+      <p><strong>業務規則（程式內建）：</strong></p>
+      <ul>
+        <li>多名股東 → Excel <strong>多列</strong>（每人一列）。</li>
+        <li>找不到欄位 → <strong>留空</strong>，不填 null、不猜測。</li>
+        <li><strong>配偶名字</strong>：僅婚姻為已婚時擷取；已婚但文件未列配偶則留空。</li>
+        <li><strong>簽名方式</strong>通常全份文件一句，複製到每位股東列。</li>
+        <li>多頁皆有股東清單時：採「<strong>股東及股</strong>」區段內、以 <strong>1) 2) …</strong> 編號的正式清單；若多段則取<strong>最後一段</strong>且該段至少 2 名編號股東的頁。轉股附註中的「股東 Sócio」不計入清單人數。</li>
+      </ul>
+    </section>
+
+    <section id="dirs">
+      <h2>目錄結構</h2>
+      <pre>scan BR Form/
+├── input_docs/          ← 放入待處理 PDF／圖片
+├── output_files/        ← 輸出 Excel
+│   └── ocr_text/        ← 整份視覺轉錄文字（除錯、人工核對）
+├── extract_pdf.py       ← 主程式
+├── run.bat              ← Windows 一鍵執行（目前預設參數）
+├── run.ps1              ← PowerShell 版（可選）
+├── requirements.txt
+├── README.md            ← Markdown 流程說明
+└── 流程說明.html        ← 本文件（瀏覽器開啟）</pre>
+    </section>
+
+    <section id="quickstart">
+      <h2>快速開始</h2>
+      <ol>
+        <li>安裝依賴：<code>pip install -r requirements.txt</code></li>
+        <li>Windows 需 <strong>Poppler</strong>（PDF 轉圖）；<code>run.bat</code> 內已設定 <code>poppler_path</code>。</li>
+        <li>內網 <strong>llama.cpp</strong>（或 OpenAI 相容 API）需載入<strong>視覺模型 + mmproj</strong>。</li>
+        <li>掃描檔放入 <code>input_docs/</code>，雙擊 <strong><code>run.bat</code></strong>。</li>
+      </ol>
+      <p class="note">輸出檔名範例：<code>output_files/股東解析結果_{原檔名}_{時間戳}.xlsx</code></p>
+    </section>
+
+    <section id="flow">
+      <h2>目前預設流程（run.bat）</h2>
+      <div class="mermaid">
+flowchart TD
+    A[input_docs 內 PDF/圖片] --> B[PDF 轉圖 DPI 250]
+    B --> C[逐頁視覺 LLM 轉錄]
+    C --> D[合併全文]
+    D --> E[存 ocr_text]
+    E --> F[一次文字 LLM 解析 JSON]
+    F --> G{解析成功?}
+    G -->|是| H[整理欄位 → Excel 多列]
+    G -->|否| I[規則解析 fallback]
+    I --> H
+      </div>
+    </section>
+
+    <section id="params">
+      <h2>run.bat 主要參數</h2>
+      <table>
+        <thead>
+          <tr><th>參數</th><th>目前值</th><th>說明</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><code>--parse_mode</code></td>
+            <td><span class="tag">vision</span></td>
+            <td>視覺 LLM 讀圖轉錄（需伺服器載入 vision + mmproj）</td>
+          </tr>
+          <tr>
+            <td><code>--dpi</code></td>
+            <td>250</td>
+            <td>PDF 轉圖解析度（目前預設 250；若要更快可改回 200）</td>
+          </tr>
+          <tr>
+            <td><code>--vision_max_width</code></td>
+            <td>1800</td>
+            <td>送 LLM 前 JPEG 最大寬度（像素）</td>
+          </tr>
+          <tr>
+            <td><code>--vision_max_tokens</code></td>
+            <td>6144</td>
+            <td>每頁轉錄最大輸出 token</td>
+          </tr>
+          <tr>
+            <td><code>--vision_parallel</code></td>
+            <td>2</td>
+            <td>同時轉錄幾頁（伺服器需支援並行；變慢則改 1）</td>
+          </tr>
+          <tr>
+            <td><code>--llm_timeout</code></td>
+            <td>600</td>
+            <td>單次 API 逾時秒數；等待中每 30 秒會提示「伺服器處理中」</td>
+          </tr>
+          <tr>
+            <td><code>--no_vision_fallback</code></td>
+            <td>（啟用）</td>
+            <td>視覺 LLM 失敗時<strong>不</strong>改本機 OCR</td>
+          </tr>
+        </tbody>
+      </table>
+      <p class="note">內網 API 範例：<code>llm_base_url</code> → <code>http://172.18.20.17:8000/</code>；模型名見 <code>run.bat</code> 內 <code>--llm_model</code>。</p>
+    </section>
+  </main>
+
+  <script>
+    mermaid.initialize({ startOnLoad: true, theme: "neutral", securityLevel: "loose" });
+  </script>
+</body>
+</html>

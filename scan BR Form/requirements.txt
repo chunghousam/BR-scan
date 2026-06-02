@@ -1,0 +1,10 @@
+pandas
+pdf2image
+easyocr
+pytesseract
+Pillow
+openpyxl
+openai
+anthropic
+tqdm
+pymupdf
